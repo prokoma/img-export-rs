@@ -1,0 +1,12 @@
+[package]
+name = "img-export"
+version = "0.1.0"
+edition = "2021"
+
+[[bin]]
+name = "img-export"
+path = "src/main.rs"
+
+[dependencies]
+eframe = "0.29"
+image = { version = "0.25", features = ["png"] }
