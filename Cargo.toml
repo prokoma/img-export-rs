@@ -1,10 +1,10 @@
 [package]
-name = "img-export"
+name = "img-export-rs"
 version = "0.1.0"
 edition = "2021"
 
 [[bin]]
-name = "img-export"
+name = "img-export-rs"
 path = "src/main.rs"
 
 [dependencies]

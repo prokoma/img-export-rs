@@ -15,7 +15,7 @@ fn main() -> eframe::Result<()> {
         std::process::exit(1);
     });
     eframe::run_native(
-        &format!("img-export — {path}"),
+        &format!("img-export-rs — {path}"),
         eframe::NativeOptions {
             viewport: egui::ViewportBuilder::default().with_inner_size([1200.0, 800.0]),
             ..Default::default()
