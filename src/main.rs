@@ -30,7 +30,11 @@ struct App {
     texture: Option<egui::TextureHandle>,
     scroll_offset: Vec2,
     zoom: f32,
+    first_frame: bool,
     selection: Option<[i32; 2]>, // top-left in image pixels
+    // None = button up; Some(true) = moving selection; Some(false) = placing new selection
+    drag_mode: Option<bool>,
+    drag_accum: Vec2, // sub-pixel remainder while moving
     sel_width: u32,
     sel_height: u32,
     sel_width_str: String,
@@ -57,7 +61,10 @@ impl App {
             texture: None,
             scroll_offset: Vec2::ZERO,
             zoom: 1.0,
+            first_frame: true,
             selection: None,
+            drag_mode: None,
+            drag_accum: Vec2::ZERO,
             sel_width: 80,
             sel_height: 80,
             sel_width_str: "80".to_string(),
@@ -111,6 +118,15 @@ impl App {
         let (response, painter) = ui.allocate_painter(ui.available_size(), Sense::click_and_drag());
         let pr = response.rect;
 
+        // Centre the image in the panel on the very first frame
+        if self.first_frame {
+            self.first_frame = false;
+            self.scroll_offset = vec2(
+                img_w / 2.0 - pr.width() / (2.0 * self.zoom),
+                img_h / 2.0 - pr.height() / (2.0 * self.zoom),
+            );
+        }
+
         painter.rect_filled(pr, 0.0, Color32::from_gray(50));
 
         self.ensure_texture(ui.ctx());
@@ -140,20 +156,57 @@ impl App {
             );
         }
 
-        if response.is_pointer_button_down_on() {
+        let button_down = response.is_pointer_button_down_on();
+
+        // Decide drag mode on the first frame the button is held
+        if button_down && self.drag_mode.is_none() {
             if let Some(pos) = response.interact_pointer_pos() {
-                let img_x = ((pos.x - pr.min.x) / self.zoom + self.scroll_offset.x) as i32;
-                let img_y = ((pos.y - pr.min.y) / self.zoom + self.scroll_offset.y) as i32;
-                let iw = self.image.width() as i32;
-                let ih = self.image.height() as i32;
-                let sw = self.sel_width as i32;
-                let sh = self.sel_height as i32;
-                self.selection = Some([
-                    (img_x - sw / 2).clamp(0, (iw - sw).max(0)),
-                    (img_y - sh / 2).clamp(0, (ih - sh).max(0)),
-                ]);
-                self.status_msg.clear();
+                let inside = self.selection.map_or(false, |[sx, sy]| {
+                    Rect::from_min_size(
+                        pr.min + (vec2(sx as f32, sy as f32) - self.scroll_offset) * self.zoom,
+                        vec2(self.sel_width as f32 * self.zoom, self.sel_height as f32 * self.zoom),
+                    )
+                    .contains(pos)
+                });
+                self.drag_mode = Some(inside);
+                self.drag_accum = Vec2::ZERO;
             }
+        } else if !button_down {
+            self.drag_mode = None;
+        }
+
+        let iw = self.image.width() as i32;
+        let ih = self.image.height() as i32;
+        let sw = self.sel_width as i32;
+        let sh = self.sel_height as i32;
+
+        match self.drag_mode {
+            Some(true) => {
+                // Move existing selection relative to the drag delta
+                self.drag_accum += response.drag_delta() / self.zoom;
+                let dx = self.drag_accum.x as i32;
+                let dy = self.drag_accum.y as i32;
+                self.drag_accum -= vec2(dx as f32, dy as f32);
+                if dx != 0 || dy != 0 {
+                    if let Some([x, y]) = &mut self.selection {
+                        *x = (*x + dx).clamp(0, (iw - sw).max(0));
+                        *y = (*y + dy).clamp(0, (ih - sh).max(0));
+                    }
+                }
+            }
+            Some(false) => {
+                // Place new selection centred on cursor
+                if let Some(pos) = response.interact_pointer_pos() {
+                    let img_x = ((pos.x - pr.min.x) / self.zoom + self.scroll_offset.x) as i32;
+                    let img_y = ((pos.y - pr.min.y) / self.zoom + self.scroll_offset.y) as i32;
+                    self.selection = Some([
+                        (img_x - sw / 2).clamp(0, (iw - sw).max(0)),
+                        (img_y - sh / 2).clamp(0, (ih - sh).max(0)),
+                    ]);
+                    self.status_msg.clear();
+                }
+            }
+            None => {}
         }
 
         if response.hovered() {
@@ -196,21 +249,19 @@ impl App {
         }
 
         if self.selection.is_some() {
-            let (l, r, u, d) = ui.ctx().input(|i| (
+            let (l, r, u, d, shift) = ui.ctx().input(|i| (
                 i.key_pressed(Key::ArrowLeft),
                 i.key_pressed(Key::ArrowRight),
                 i.key_pressed(Key::ArrowUp),
                 i.key_pressed(Key::ArrowDown),
+                i.modifiers.shift,
             ));
-            let iw = self.image.width() as i32;
-            let ih = self.image.height() as i32;
-            let sw = self.sel_width as i32;
-            let sh = self.sel_height as i32;
+            let step = if shift { 10 } else { 1 };
             if let Some([x, y]) = &mut self.selection {
-                if l { *x = (*x - 1).clamp(0, (iw - sw).max(0)); }
-                if r { *x = (*x + 1).clamp(0, (iw - sw).max(0)); }
-                if u { *y = (*y - 1).clamp(0, (ih - sh).max(0)); }
-                if d { *y = (*y + 1).clamp(0, (ih - sh).max(0)); }
+                if l { *x = (*x - step).clamp(0, (iw - sw).max(0)); }
+                if r { *x = (*x + step).clamp(0, (iw - sw).max(0)); }
+                if u { *y = (*y - step).clamp(0, (ih - sh).max(0)); }
+                if d { *y = (*y + step).clamp(0, (ih - sh).max(0)); }
             }
         }
     }
